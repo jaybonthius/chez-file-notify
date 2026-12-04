@@ -19,6 +19,9 @@ typedef struct folder {
   ino_t inode;
   /* The path as the system reports it in events, where that differs. */
   char *real_path;
+  /* Where events carry the system's ids, the last id before the folder
+     was added: an earlier event is history the folder must not report. */
+  uint64_t since;
 } folder;
 
 struct system;

@@ -174,6 +174,25 @@
           (write-file (path-build folder "a") "a")
           (check (wait-for w watch 'created "a")))))))
 
+(test "a folder added to a watcher that has seen events reports none from before it was added, and a write right after"
+  (with-folder
+    (lambda (folder)
+      (let* ([w (open-watcher)]
+             [a (make-folder (path-build folder "a"))]
+             [b (make-folder (path-build folder "b"))]
+             [watch-a (watcher-add! w a)])
+        (write-file (path-build a "first") "x")
+        (check (wait-for w watch-a 'created "first"))
+        (write-file (path-build b "x") "x")
+        (sleep (make-time 'time-duration 300000000 0))
+        (let ([watch-b (watcher-add! w b)])
+          (write-file (path-build b "y") "y")
+          (let ([events (events-until w (lambda (events) (has? events watch-b 'created "y")) 10)])
+            (check (has? events watch-b 'created "y"))
+            (check (not (any-event? (append events (quiet-events w 1))
+                          (lambda (e) (equal? "x" (watcher-event-name e))))))))
+        (watcher-close! w)))))
+
 (test "the folders watched are listed until removed or stopped"
   (watching
     (lambda (w folder)

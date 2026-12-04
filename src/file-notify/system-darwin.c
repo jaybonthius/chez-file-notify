@@ -43,6 +43,9 @@ struct system {
   /* Guards the entries, which readers and removals change. */
   pthread_mutex_t read_lock;
   int next_watch;
+  /* The current event id when a stream started from now, which such a
+     stream reports as its latest until its first callback. */
+  FSEventStreamEventId started;
   /* Guarded by the watcher's lock. */
   pending ring[PENDING_CAPACITY];
   size_t head, count;
@@ -85,14 +88,18 @@ int system_open(watcher *w) {
 
 static void nothing(void *context) { (void)context; }
 
-/* Once this returns, no callback of the stream runs or will run. */
-static void end_stream(struct system *s) {
-  if (!s->stream) return;
+/* Once this returns, no callback of the stream runs or will run. Returns
+   the id a stream that goes on from this one starts after: the last event
+   it delivered, read once nothing more can come, else where it started. */
+static FSEventStreamEventId end_stream(struct system *s) {
+  if (!s->stream) return kFSEventStreamEventIdSinceNow;
   FSEventStreamStop(s->stream);
   FSEventStreamInvalidate(s->stream);
   dispatch_sync_f(s->queue, NULL, nothing);
+  FSEventStreamEventId latest = FSEventStreamGetLatestEventId(s->stream);
   FSEventStreamRelease(s->stream);
   s->stream = NULL;
+  return latest == kFSEventStreamEventIdSinceNow ? s->started : latest;
 }
 
 static void free_entries(struct system *s, int watch) {
@@ -170,7 +177,6 @@ static int keep(struct system *s, int watch, const char *name, FSEventStreamEven
 static void callback(ConstFSEventStreamRef stream, void *info, size_t n, void *event_paths,
                      const FSEventStreamEventFlags flags[], const FSEventStreamEventId ids[]) {
   (void)stream;
-  (void)ids;
   watcher *w = info;
   struct system *s = w->system;
   char **paths = event_paths;
@@ -190,11 +196,11 @@ static void callback(ConstFSEventStreamRef stream, void *info, size_t n, void *e
       continue;
     }
     folder *self = folder_at(w, path, strlen(path));
-    if (self) kept |= keep(s, self->watch, NULL, flags[i]);
+    if (self && ids[i] > self->since) kept |= keep(s, self->watch, NULL, flags[i]);
     const char *slash = strrchr(path, '/');
     if (slash && slash[1]) {
       folder *parent = folder_at(w, path, slash == path ? 1 : (size_t)(slash - path));
-      if (parent) kept |= keep(s, parent->watch, slash + 1, flags[i]);
+      if (parent && ids[i] > parent->since) kept |= keep(s, parent->watch, slash + 1, flags[i]);
     }
   }
   if (kept) signal_events(s);
@@ -223,15 +229,15 @@ static CFArrayRef roots_of(watcher *w) {
   return roots;
 }
 
-/* Starts from the last event the old stream saw, so that no event between
-   the two is lost or repeated, and stops the old one first, so that two
-   never overlap. Called with the stream lock held and the watcher's lock
-   not held. */
+/* Goes on from where the old stream ended, so the old folders lose no
+   event and see none twice; the history this replays to a folder added
+   since is older than the folder and dropped by the callback. The old
+   stream is stopped first, so two never overlap. Called with the stream
+   lock held and the watcher's lock not held. */
 static int rebuild(watcher *w) {
   struct system *s = w->system;
-  FSEventStreamEventId since =
-      s->stream ? FSEventStreamGetLatestEventId(s->stream) : kFSEventStreamEventIdSinceNow;
-  end_stream(s);
+  FSEventStreamEventId since = end_stream(s);
+  if (since == kFSEventStreamEventIdSinceNow) s->started = FSEventsGetCurrentEventId();
   pthread_mutex_lock(&w->lock);
   CFArrayRef roots = w->folder_count ? roots_of(w) : NULL;
   int empty = w->folder_count == 0;
@@ -272,6 +278,7 @@ int system_add(watcher *w, const char *path, int *watch) {
     *watch = s->next_watch++;
     e = add_folder(w, *watch, path, st.st_dev, st.st_ino, real);
     added = !e;
+    if (added) find_folder(w, *watch)->since = FSEventsGetCurrentEventId();
   }
   pthread_mutex_unlock(&w->lock);
   if (added && (e = rebuild(w))) {
