@@ -99,8 +99,6 @@
         (system-error 'open-watcher (int-cell-ref error) '()))
       (make-watcher pointer)))
 
-  ;; Closing twice does nothing. The system's watcher ends when every
-  ;; watcher made from it is closed.
   (define (watcher-close! w)
     (unless (watcher? w)
       (assertion-violation 'watcher-close! "not a watcher" w))

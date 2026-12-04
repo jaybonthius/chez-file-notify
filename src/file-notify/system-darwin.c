@@ -40,7 +40,7 @@ struct system {
   /* Serializes rebuilding the stream; never held with the watcher's lock
      waited on, since stopping a stream waits for its callback. */
   pthread_mutex_t stream_lock;
-  /* Serializes readers, which alone use the entries. */
+  /* Guards the entries, which readers and removals change. */
   pthread_mutex_t read_lock;
   int next_watch;
   /* Guarded by the watcher's lock. */
