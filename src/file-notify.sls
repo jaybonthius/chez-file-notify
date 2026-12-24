@@ -4,26 +4,32 @@
           watcher-wait watcher-wake! watcher-read
           watcher->shared shared->watcher
           watcher-event? watcher-event-watch watcher-event-kind watcher-event-name
-          &file-notify-limit make-file-notify-limit file-notify-limit?)
+          &file-notify-limit make-file-notify-limit file-notify-limit?
+          &file-notify-unsupported make-file-notify-unsupported file-notify-unsupported?)
   (import (chezscheme))
 
   ;; The shared object is built beside this library's compiled object, or,
   ;; for a program that keeps compiled code out of the library's folder,
   ;; beside its source (make OBJ=. src/file-notify/libchez-file-notify.so).
   (define shared-object
-    (unless (foreign-entry? "chez_file_notify_open")
-      (let ([name "file-notify/libchez-file-notify.so"])
-        (let loop ([directories (library-directories)])
-          (cond
-            [(null? directories)
-             (errorf 'file-notify "~a is in none of the library directories ~s" name
-               (library-directories))]
-            [(find file-exists? (list (path-build (cdar directories) name) (path-build (caar directories) name)))
-             => load-shared-object]
-            [else (loop (cdr directories))])))))
+    (begin
+      (load-shared-object #f)
+      (unless (foreign-entry? "chez_file_notify_open")
+        (let ([name "file-notify/libchez-file-notify.so"])
+          (let loop ([directories (library-directories)])
+            (cond
+              [(null? directories)
+               (errorf 'file-notify "~a is in none of the library directories ~s" name
+                 (library-directories))]
+              [(find file-exists? (list (path-build (cdar directories) name) (path-build (caar directories) name)))
+               => load-shared-object]
+              [else (loop (cdr directories))]))))))
 
   (define-condition-type &file-notify-limit &i/o
     make-file-notify-limit file-notify-limit?)
+
+  (define-condition-type &file-notify-unsupported &i/o
+    make-file-notify-unsupported file-notify-unsupported?)
 
   ;; Every call that takes Scheme memory takes an immobile bytevector, so a
   ;; collection on another thread never moves what C reads or writes, and
@@ -61,14 +67,20 @@
       (c-strerror errno (address bv) 256)
       (c-string->string bv)))
 
-  (define error-classes '#(other not-found refused limit))
+  (define error-classes '#(other not-found refused limit unsupported))
 
   (define (error-class errno) (vector-ref error-classes (c-error-class errno)))
 
   (define (system-error who errno irritants)
-    (raise (condition (if (eq? (error-class errno) 'limit) (make-file-notify-limit) (make-error))
-                      (make-who-condition who) (make-message-condition (message errno))
-                      (make-irritants-condition irritants))))
+    (let ([class (error-class errno)])
+      (raise (condition (case class
+                          [(limit) (make-file-notify-limit)]
+                          [(unsupported) (make-file-notify-unsupported)]
+                          [else (make-error)])
+                        (make-who-condition who)
+                        (make-message-condition
+                          (if (eq? class 'unsupported) "this system watches no folders" (message errno)))
+                        (make-irritants-condition irritants)))))
 
   (define (path-error who path errno)
     (raise (condition (case (error-class errno)

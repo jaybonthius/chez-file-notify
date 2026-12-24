@@ -2,6 +2,8 @@
 
 Watch folders from threaded Chez Scheme 10.4.1 and read what happens to their entries: one interface, with inotify on Linux and FSEvents on macOS behind it.
 
+iOS has neither. The library loads there, and `open-watcher` raises `&file-notify-unsupported`, a subtype of `&i/o`, so a caller that takes any i/o error as "cannot watch" takes it too.
+
 ```scheme
 (import (chezscheme) (file-notify))
 
@@ -28,6 +30,7 @@ Watch folders from threaded Chez Scheme 10.4.1 and read what happens to their en
 | `(watcher-read w)` | the events ready, oldest first, without waiting: as many as fit in 64 KiB, so a caller reads again until it gets `'()` |
 | `watcher-event-watch`, `watcher-event-kind`, `watcher-event-name` | an event's watch (`#f` for an overflow that concerns every watch), its kind, and the name of the entry in the folder, or `#f` for the folder itself |
 | `(watcher->shared w)`, `(shared->watcher n)` | an integer that owns one reference to `w`'s system watcher, and a watcher on such an integer: for a thread that may be handed only plain data, which closes its watcher when done |
+| `&file-notify-unsupported`, `make-file-notify-unsupported`, `file-notify-unsupported?` | the condition `open-watcher` raises where the system has nothing to watch with; a subtype of `&i/o` |
 | `&file-notify-limit`, `make-file-notify-limit`, `file-notify-limit?` | the condition raised when a system limit refuses a watcher or a watch; a subtype of `&i/o`, so a caller that takes any i/o error as "cannot watch, poll instead" takes it too |
 
 Kinds are `created`, `changed`, `deleted`, `stopped` and `overflow`. A watch covers the folder's direct entries and changes to their contents, not subfolders' entries. `stopped` means the watched folder was deleted or moved: the watch has ended, and nothing more comes under its old or its new name. `overflow` means events were lost and the folder must be read again.
@@ -50,4 +53,4 @@ make SCHEME=/path/to/chez-10.4.1/scheme test
 make SCHEME=/path/to/chez-10.4.1/scheme sanitize
 ```
 
-It builds and runs on Linux and on macOS 11 or later, with a C compiler as `cc` (on macOS, Xcode's command-line tools, for CoreServices). `make sanitize` preloads the sanitizer runtimes with `LD_PRELOAD`, which macOS ignores, so it runs on Linux only. Programs import `(file-notify)` with `--libdirs /path/to/chez-file-notify/src::/path/to/chez-file-notify/build/obj/src`; a program that keeps compiled code out of the library's folder builds the shared object beside the source with `make OBJ=. src/file-notify/libchez-file-notify.so`. `CAP` prefixes every build and test process.
+It builds and runs on Linux and on macOS 11 or later, with a C compiler as `cc` (on macOS, Xcode's command-line tools, for CoreServices). `make static` builds `build/static/SYSTEM/libchez-file-notify.a`, for a program that links this library's C; `CC`, `AR` and `CFLAGS` choose the compiler, and `SYSTEM=ios` builds iOS's. The program must keep its names where `dlsym` finds them: `-rdynamic` and `--whole-archive` on Linux, `-force_load` and `-framework CoreServices` on macOS, and no `strip` that removes them. `make test-static` links such a Chez and runs the tests on it, and `make test-ios` tests iOS's refusal. `make sanitize` preloads the sanitizer runtimes with `LD_PRELOAD`, which macOS ignores, so it runs on Linux only. Programs import `(file-notify)` with `--libdirs /path/to/chez-file-notify/src::/path/to/chez-file-notify/build/obj/src`; a program that keeps compiled code out of the library's folder builds the shared object beside the source with `make OBJ=. src/file-notify/libchez-file-notify.so`. `CAP` prefixes every build and test process.

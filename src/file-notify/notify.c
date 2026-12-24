@@ -170,6 +170,7 @@ EXPORT int chez_file_notify_error_class(int error) {
   if (error == ENOENT) return ERROR_NOT_FOUND;
   if (error == EACCES || error == EPERM) return ERROR_REFUSED;
   if (error == EMFILE || error == ENFILE || system_limit_error(error)) return ERROR_LIMIT;
+  if (error == ENOTSUP) return ERROR_UNSUPPORTED;
   return ERROR_OTHER;
 }
 
